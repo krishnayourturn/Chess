@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPT Chess</title>
+<style>
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-family: sans-serif;
+    margin-top: 20px;
+    background-color: #f5f5f5;
+  }
+  h1 {
+    margin-bottom: 20px;
+    color: #333;
+  }
+  #chessboard {
+    display: grid;
+    grid-template-columns: repeat(8, 70px);
+    grid-template-rows: repeat(8, 70px);
+    border: 4px solid #333;
+  }
+  .square {
+    width: 70px;
+    height: 70px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 50px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .white { background-color: #f0d9b5; }
+  .black { background-color: #b58863; }
+  .highlight { background-color: yellow !important; }
+  .check { background-color: red !important; }
+  #info {
+    margin-top: 15px;
+    font-size: 18px;
+  }
+</style>
+</head>
+<body>
+<h1>GPT Chess</h1>
+<div id="chessboard"></div>
+<div id="info">Turn: White</div>
+
+<script>
+const boardElement = document.getElementById('chessboard');
+const info = document.getElementById('info');
+
+let board = [];
+let selectedPiece = null;
+let turn = 'w'; // w = white, b = black
+let enPassantTarget = null;
+
+// Unicode pieces
+const piecesUnicode = {
+  'wK':'♔','wQ':'♕','wR':'♖','wB':'♗','wN':'♘','wP':'♙',
+  'bK':'♚','bQ':'♛','bR':'♜','bB':'♝','bN':'♞','bP':'♟︎'
+};
+
+// Initial board setup
+const initialBoard = [
+  ['bR','bN','bB','bQ','bK','bB','bN','bR'],
+  ['bP','bP','bP','bP','bP','bP','bP','bP'],
+  ['','','','','','','',''],
+  ['','','','','','','',''],
+  ['','','','','','','',''],
+  ['','','','','','','',''],
+  ['wP','wP','wP','wP','wP','wP','wP','wP'],
+  ['wR','wN','wB','wQ','wK','wB','wN','wR']
+];
+
+// Initialize board
+function initBoard() {
+  board = JSON.parse(JSON.stringify(initialBoard));
+  renderBoard();
+}
+
+// Render board
+function renderBoard() {
+  boardElement.innerHTML = '';
+  for(let r=0;r<8;r++){
+    for(let c=0;c<8;c++){
+      const sq = document.createElement('div');
+      sq.classList.add('square');
+      sq.classList.add((r+c)%2===0?'white':'black');
+      sq.dataset.row = r;
+      sq.dataset.col = c;
+      sq.textContent = board[r][c] ? piecesUnicode[board[r][c]] : '';
+      sq.addEventListener('click', handleClick);
+      boardElement.appendChild(sq);
+    }
+  }
+  highlightCheck();
+  info.textContent = `Turn: ${turn==='w'?'White':'Black'}`;
+}
+
+// Handle square click
+function handleClick(e) {
+  const row = parseInt(e.currentTarget.dataset.row);
+  const col = parseInt(e.currentTarget.dataset.col);
+  const piece = board[row][col];
+
+  // Select piece
+  if(selectedPiece === null){
+    if(piece && piece[0] === turn){
+      selectedPiece = {row, col, piece};
+      highlightMoves(selectedPiece);
+    }
+  } else {
+    const legalMoves = getLegalMoves(selectedPiece.row, selectedPiece.col, selectedPiece.piece);
+    const move = legalMoves.find(m => m[0]===row && m[1]===col);
+    if(move){
+      makeMove(selectedPiece.row, selectedPiece.col, row, col);
+      selectedPiece = null;
+      renderBoard();
+      if(isCheckmate(turn)) {
+        setTimeout(()=>alert(`${turn==='w'?'White':'Black'} is checkmated! Game Over`),100);
+      } else if(isStalemate(turn)) {
+        setTimeout(()=>alert(`Stalemate! Game Over`),100);
+      }
+      turn = turn==='w'?'b':'w';
+    } else {
+      selectedPiece = null;
+      renderBoard();
+    }
+  }
+}
+
+// Highlight legal moves
+function highlightMoves(pieceObj){
+  clearHighlights();
+  const moves = getLegalMoves(pieceObj.row, pieceObj.col, pieceObj.piece);
+  moves.forEach(([r,c])=>{
+    const sq = document.querySelector(`.square[data-row='${r}'][data-col='${c}']`);
+    sq.classList.add('highlight');
+  });
+}
+
+// Clear highlights
+function clearHighlights(){
+  document.querySelectorAll('.square').forEach(sq=>sq.classList.remove('highlight','check'));
+}
+
+// Move piece
+function makeMove(fromRow,fromCol,toRow,toCol){
+  const movingPiece = board[fromRow][fromCol];
+
+  // Handle en passant
+  if(movingPiece[1]==='P' && enPassantTarget && toRow===enPassantTarget[0] && toCol===enPassantTarget[1]){
+    board[fromRow][toCol] = '';
+  }
+
+  // Handle pawn double move for en passant
+  enPassantTarget = null;
+  if(movingPiece==='wP' && fromRow===6 && toRow===4) enPassantTarget = [5,toCol];
+  if(movingPiece==='bP' && fromRow===1 && toRow===3) enPassantTarget = [2,toCol];
+
+  // Handle castling
+  if(movingPiece[1]==='K' && Math.abs(toCol-fromCol)===2){
+    if(toCol===6){ // kingside
+      board[toRow][5] = board[toRow][7];
+      board[toRow][7] = '';
+    } else if(toCol===2){ // queenside
+      board[toRow][3] = board[toRow][0];
+      board[toRow][0] = '';
+    }
+  }
+
+  // Move
+  board[toRow][toCol] = movingPiece;
+  board[fromRow][fromCol] = '';
+
+  // Pawn promotion
+  if(movingPiece==='wP' && toRow===0) board[toRow][toCol] = 'wQ';
+  if(movingPiece==='bP' && toRow===7) board[toRow][toCol] = 'bQ';
+}
+
+// Legal moves generator
+function getLegalMoves(r,c,piece){
+  let moves = [];
+  const dirs = {
+    'P': piece[0]==='w' ? [[-1,0]] : [[1,0]],
+    'N': [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]],
+    'B': [[-1,-1],[-1,1],[1,-1],[1,1]],
+    'R': [[-1,0],[1,0],[0,-1],[0,1]],
+    'Q': [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]],
+    'K': [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]]
+  };
+
+  if(piece[1]==='P'){
+    const dir = piece[0]==='w'? -1:1;
+    // Forward
+    if(isEmpty(r+dir,c)) moves.push([r+dir,c]);
+    if((piece[0]==='w' && r===6)||(piece[0]==='b' && r===1)) if(isEmpty(r+dir*2,c)) moves.push([r+dir*2,c]);
+    // Captures
+    [[dir,-1],[dir,1]].forEach(([dr,dc])=>{
+      if(isEnemy(r+dr,c+dc,piece[0])) moves.push([r+dr,c+dc]);
+      if(enPassantTarget && r+dr===enPassantTarget[0] && c+dc===enPassantTarget[1]) moves.push([r+dr,c+dc]);
+    });
+  } else {
+    const moveDirs = dirs[piece[1]];
+    moveDirs.forEach(([dr,dc])=>{
+      let nr = r+dr, nc=c+dc;
+      while(inBoard(nr,nc)){
+        if(isEmpty(nr,nc)) moves.push([nr,nc]);
+        else { if(isEnemy(nr,nc,piece[0])) moves.push([nr,nc]); break; }
+        if(piece[1]==='N'||piece[1]==='K') break;
+        nr+=dr; nc+=dc;
+      }
+    });
+    // Castling
+    if(piece[1]==='K' && !isInCheck(piece[0])){
+      if(canCastle(piece[0],'kingside')) moves.push([r,c+2]);
+      if(canCastle(piece[0],'queenside')) moves.push([r,c-2]);
+    }
+  }
+  // Filter out moves that put king in check
+  return moves.filter(([tr,tc])=>{
+    const temp = JSON.parse(JSON.stringify(board));
+    temp[tr][tc] = temp[r][c];
+    temp[r][c] = '';
+    return !isInCheckAfterMove(piece[0],temp);
+  });
+}
+
+// Helper functions
+function inBoard(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
+function isEmpty(r,c){ return inBoard(r,c) && !board[r][c]; }
+function isEnemy(r,c,color){ return inBoard(r,c) && board[r][c] && board[r][c][0]!==color; }
+
+// Check detection
+function isInCheck(color){
+  return isInCheckAfterMove(color,board);
+}
+
+function isInCheckAfterMove(color,b){
+  let kingPos;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(b[r][c]===color+'K') kingPos=[r,c];
+  for(let r=0;r<8;r++){
+    for(let c=0;c<8;c++){
+      const p = b[r][c];
+      if(p && p[0]!==color){
+        const moves = getPseudoMoves(r,c,p,b);
+        if(moves.some(m=>m[0]===kingPos[0] && m[1]===kingPos[1])) return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Pseudo moves without check filter
+function getPseudoMoves(r,c,p,b){
+  let moves = [];
+  const dirs = {
+    'P': p[0]==='w' ? [[-1,0]] : [[1,0]],
+    'N': [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]],
+    'B': [[-1,-1],[-1,1],[1,-1],[1,1]],
+    'R': [[-1,0],[1,0],[0,-1],[0,1]],
+    'Q': [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]],
+    'K': [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]]
+  };
+  if(p[1]==='P'){
+    const dir = p[0]==='w'? -1:1;
+    [[dir,-1],[dir,1]].forEach(([dr,dc])=>{ if(inBoard(r+dr,c+dc) && b[r+dr][c+dc] && b[r+dr][c+dc][0]!==p[0]) moves.push([r+dr,c+dc]); });
+  } else {
+    const moveDirs = dirs[p[1]];
+    moveDirs.forEach(([dr,dc])=>{
+      let nr=r+dr,nc=c+dc;
+      while(inBoard(nr,nc)){
+        if(!b[nr][nc]) moves.push([nr,nc]);
+        else { if(b[nr][nc][0]!==p[0]) moves.push([nr,nc]); break;}
+        if(p[1]==='N'||p[1]==='K') break;
+        nr+=dr; nc+=dc;
+      }
+    });
+  }
+  return moves;
+}
+
+// Castling check
+function canCastle(color,side){
+  const r = color==='w'?7:0;
+  if(side==='kingside'){
+    return board[r][5]==='' && board[r][6]==='' && board[r][4]===color+'K' && board[r][7]===color+'R' &&
+      !isInCheck(color) && !isInCheckAfterMove(color,simulateMove(board,r,4,r,5)) && !isInCheckAfterMove(color,simulateMove(board,r,4,r,6));
+  } else {
+    return board[r][3]==='' && board[r][2]==='' && board[r][1]==='' && board[r][4]===color+'K' && board[r][0]===color+'R' &&
+      !isInCheck(color) && !isInCheckAfterMove(color,simulateMove(board,r,4,r,3)) && !isInCheckAfterMove(color,simulateMove(board,r,4,r,2));
+  }
+}
+
+function simulateMove(b,fr,fc,tr,tc){
+  const temp = JSON.parse(JSON.stringify(b));
+  temp[tr][tc]=temp[fr][fc]; temp[fr][fc]='';
+  return temp;
+}
+
+// Checkmate and stalemate
+function isCheckmate(color){
+  if(!isInCheck(color)) return false;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c] && board[r][c][0]===color) if(getLegalMoves(r,c,board[r][c]).length>0) return false;
+  return true;
+}
+
+function isStalemate(color){
+  if(isInCheck(color)) return false;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c] && board[r][c][0]===color) if(getLegalMoves(r,c,board[r][c]).length>0) return false;
+  return true;
+}
+
+// Highlight king in check
+function highlightCheck(){
+  ['w','b'].forEach(color=>{
+    if(isInCheck(color)){
+      for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c]===color+'K') {
+        document.querySelector(`.square[data-row='${r}'][data-col='${c}']`).classList.add('check');
+      }
+    }
+  });
+}
+
+// Start game
+initBoard();
+</script>
+</body>
+</html>
